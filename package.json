@@ -1,0 +1,12 @@
+{
+  "name": "progden-recruitment",
+  "version": "1.0.0",
+  "description": "Programmers' Den Recruitment Scoring & Interview Tracker with SQLite database",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
