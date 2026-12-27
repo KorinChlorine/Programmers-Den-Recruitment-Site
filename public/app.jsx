@@ -262,8 +262,10 @@ function App() {
   const [resultFilter, setResultFilter] = useState('');
   const [qTeamFilter, setQTeamFilter] = useState('');
   const [toast, setToast] = useState('');
-  const [liveStatus, setLiveStatus] = useState('offline');
+  const [liveStatus, setLiveStatus] = useState('offline'); // 'live' | 'slow' | 'offline'
+  const [latencyMs, setLatencyMs] = useState(0);
   const [peers, setPeers] = useState([]);
+  const pendingSavesRef = useRef(new Map()); // key: `${id}:${field}` -> { id, field, value }
 
   // Per-TAB unique identity using sessionStorage so 2 tabs in the same browser see each other's cursors!
   const clientIdRef = useRef(
@@ -394,22 +396,76 @@ function App() {
     return () => window.removeEventListener('pointermove', onMove);
   }, []);
 
-  // Fast realtime presence (500ms) + Google Docs live data sync (1500ms)
+  // Adaptive low-connectivity presence + data sync (no overlapping requests, pauses when tab hidden)
   useEffect(() => {
     if (auth?.mode !== 'admin' || !auth.token) {
       setLiveStatus('offline');
       setPeers([]);
       return;
     }
-    setLiveStatus('live');
 
     let cancelled = false;
+    let presenceTimer = null;
+    let dataTimer = null;
+    let presenceInFlight = false;
+    let dataInFlight = false;
+    let currentStatus = 'live';
 
-    const syncPresence = async () => {
+    const onOnline = () => {
+      if (!cancelled) {
+        currentStatus = 'live';
+        setLiveStatus('live');
+      }
+    };
+    const onOffline = () => {
+      if (!cancelled) {
+        currentStatus = 'offline';
+        setLiveStatus('offline');
+      }
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const flushPendingSaves = async () => {
+      if (pendingSavesRef.current.size === 0) return;
+      const entries = [...pendingSavesRef.current.entries()];
+      for (const [key, item] of entries) {
+        try {
+          const res = await fetch(`/api/applicants/${item.id}`, {
+            method: 'PUT',
+            headers: authHeaders(),
+            body: JSON.stringify({ [item.field]: item.value })
+          });
+          if (res.ok) pendingSavesRef.current.delete(key);
+        } catch {
+          break;
+        }
+      }
+    };
+
+    const runPresence = async () => {
+      if (cancelled) return;
+      if (!navigator.onLine) {
+        currentStatus = 'offline';
+        setLiveStatus('offline');
+        presenceTimer = setTimeout(runPresence, 3000);
+        return;
+      }
+      if (document.hidden || presenceInFlight) {
+        presenceTimer = setTimeout(runPresence, 1500);
+        return;
+      }
+
+      presenceInFlight = true;
+      const start = performance.now();
+      const ctrl = new AbortController();
+      const abortId = setTimeout(() => ctrl.abort(), 4500);
+
       try {
         const res = await fetch('/api/presence', {
           method: 'POST',
           headers: authHeaders(),
+          signal: ctrl.signal,
           body: JSON.stringify({
             client_id: clientIdRef.current,
             name: myName,
@@ -420,30 +476,69 @@ function App() {
             editing_cell: editingCellRef.current
           })
         });
-        if (!cancelled && res.ok) {
-          const data = await res.json();
-          setPeers((data.peers || []).filter(p => p.client_id !== clientIdRef.current));
-          setLiveStatus('live');
+        clearTimeout(abortId);
+        const ms = Math.round(performance.now() - start);
+        if (!cancelled) {
+          setLatencyMs(ms);
+          if (res.ok) {
+            const data = await res.json();
+            setPeers((data.peers || []).filter(p => p.client_id !== clientIdRef.current));
+            currentStatus = ms >= 1200 ? 'slow' : 'live';
+            setLiveStatus(currentStatus);
+            flushPendingSaves();
+          } else {
+            currentStatus = 'slow';
+            setLiveStatus('slow');
+          }
         }
       } catch {
-        if (!cancelled) setLiveStatus('reconnecting');
+        clearTimeout(abortId);
+        if (!cancelled) {
+          currentStatus = navigator.onLine ? 'slow' : 'offline';
+          setLiveStatus(currentStatus);
+        }
+      } finally {
+        presenceInFlight = false;
+        if (!cancelled) {
+          const delay = currentStatus === 'live' ? 750 : 2500;
+          presenceTimer = setTimeout(runPresence, delay);
+        }
       }
     };
 
-    syncPresence();
-    const presenceTimer = setInterval(syncPresence, 500);
+    const runDataSync = async () => {
+      if (cancelled) return;
+      if (!navigator.onLine || document.hidden || dataInFlight) {
+        dataTimer = setTimeout(runDataSync, 3000);
+        return;
+      }
+      dataInFlight = true;
+      try {
+        await Promise.all([
+          fetchStats(),
+          SCHEMAS[activeTab] ? fetchApplicants() : Promise.resolve(),
+          activeTab === 'questions' ? fetchQuestions() : Promise.resolve()
+        ]);
+      } catch {
+        // handled by presence status
+      } finally {
+        dataInFlight = false;
+        if (!cancelled) {
+          const delay = currentStatus === 'live' ? 2000 : 5000;
+          dataTimer = setTimeout(runDataSync, delay);
+        }
+      }
+    };
 
-    const dataTimer = setInterval(() => {
-      // Safe live sync: focused inputs protect their own local state via focusedRef!
-      fetchStats();
-      if (SCHEMAS[activeTab]) fetchApplicants();
-      if (activeTab === 'questions') fetchQuestions();
-    }, 1500);
+    runPresence();
+    dataTimer = setTimeout(runDataSync, 2000);
 
     return () => {
       cancelled = true;
-      clearInterval(presenceTimer);
-      clearInterval(dataTimer);
+      clearTimeout(presenceTimer);
+      clearTimeout(dataTimer);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     };
   }, [auth, activeTab, myName, authHeaders, fetchStats, fetchApplicants, fetchQuestions]);
 
@@ -480,20 +575,29 @@ function App() {
       if (!silent) showToast('Saved (Guest)');
       return;
     }
-    const res = await fetch(`/api/applicants/${id}`, {
-      method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify({ [field]: value })
-    });
-    if (res.ok) {
-      const updated = await res.json();
-      // Immediately update totals/final/result in UI without waiting for next poll
-      setApplicants(prev => prev.map(r => r.id === id ? updated : r));
-      fetchStats();
-      if (!silent) showToast('Saved');
-    } else {
-      const data = await res.json().catch(() => ({}));
-      showToast(data.error || 'Save failed');
+    const start = performance.now();
+    try {
+      const res = await fetch(`/api/applicants/${id}`, {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify({ [field]: value })
+      });
+      const ms = Math.round(performance.now() - start);
+      if (ms >= 1200) setLiveStatus('slow');
+      if (res.ok) {
+        pendingSavesRef.current.delete(`${id}:${field}`);
+        const updated = await res.json();
+        setApplicants(prev => prev.map(r => r.id === id ? updated : r));
+        fetchStats();
+        if (!silent) showToast('Saved');
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || 'Save failed');
+      }
+    } catch {
+      pendingSavesRef.current.set(`${id}:${field}`, { id, field, value });
+      setLiveStatus(navigator.onLine ? 'slow' : 'offline');
+      showToast('Poor connectivity — queued to retry');
     }
   };
 
@@ -744,8 +848,15 @@ function App() {
         <div className="topbar-right">
           {auth.mode === 'admin' ? (
             <>
-              <span className={`live-pill ${liveStatus}`}>
-                ● {liveStatus === 'live' ? `Live · ${peers.length + 1} online` : 'Syncing...'}
+              <span
+                className={`live-pill ${liveStatus}`}
+                title={latencyMs ? `Ping: ${latencyMs}ms` : 'Connection status'}
+              >
+                ● {liveStatus === 'live'
+                  ? `Live · ${peers.length + 1} online`
+                  : liveStatus === 'slow'
+                    ? `Bad connectivity (${latencyMs}ms)`
+                    : 'Offline — retrying...'}
               </span>
               <button
                 className="user-pill clickable-pill"
