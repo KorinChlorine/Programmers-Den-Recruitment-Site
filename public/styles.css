@@ -497,6 +497,55 @@ textarea.input { border-radius: var(--r-md); }
 .badge-passed { background: var(--pass-bg); color: var(--pass-text); }
 .badge-failed { background: var(--fail-bg); color: var(--fail-text); }
 
+/* Core Team Checkboxes */
+.team-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 210px;
+  max-width: 270px;
+  white-space: normal;
+}
+
+.modal-team-checks {
+  max-width: none;
+  padding: 4px 0;
+}
+
+.team-check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(124, 58, 237, 0.22);
+  color: var(--muted);
+  user-select: none;
+  transition: all 0.12s ease;
+}
+
+.team-check-pill:hover {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.team-check-pill input[type="checkbox"] {
+  accent-color: var(--green-dark);
+  margin: 0;
+  width: 12px;
+  height: 12px;
+  cursor: pointer;
+}
+
+.team-check-pill.checked {
+  background: rgba(187, 247, 208, 0.85);
+  border-color: rgba(34, 197, 94, 0.55);
+  color: var(--green-dark);
+}
+
 .row-actions { display: flex; gap: 4px; }
 
 .icon-btn {

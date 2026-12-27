@@ -1,5 +1,56 @@
 const { useState, useEffect, useCallback, useRef } = React;
 
+const CORE_TEAM_OPTIONS = ['Web and App', 'Game Dev', 'Multimedia', 'Pulse', 'Compe'];
+
+function parseTeams(str) {
+  if (!str) return [];
+  return String(str)
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(s => (s.toLowerCase() === 'compe team' ? 'Compe' : s));
+}
+
+function TeamCheckboxesCell({ id, value, peerEditor, onSave }) {
+  const [selected, setSelected] = useState(() => parseTeams(value));
+
+  useEffect(() => {
+    setSelected(parseTeams(value));
+  }, [value]);
+
+  const toggle = team => {
+    const next = selected.includes(team)
+      ? selected.filter(t => t !== team)
+      : [...selected, team];
+    setSelected(next);
+    onSave(id, 'role_applied', next.join(', '), null, true);
+  };
+
+  return (
+    <td
+      className={peerEditor ? 'peer-editing-cell' : ''}
+      style={peerEditor ? { '--peer-color': peerEditor.color } : undefined}
+    >
+      {peerEditor && <span className="cell-peer-tag" style={{ background: peerEditor.color }}>{peerEditor.name}</span>}
+      <div className="team-checks">
+        {CORE_TEAM_OPTIONS.map(team => {
+          const checked = selected.includes(team);
+          return (
+            <label key={team} className={`team-check-pill ${checked ? 'checked' : ''}`}>
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => toggle(team)}
+              />
+              <span>{team}</span>
+            </label>
+          );
+        })}
+      </div>
+    </td>
+  );
+}
+
 const SCHEMAS = {
   core: {
     title: 'Core Teams',
@@ -260,6 +311,7 @@ function App() {
   const [questions, setQuestions] = useState([]);
   const [search, setSearch] = useState('');
   const [resultFilter, setResultFilter] = useState('');
+  const [teamFilter, setTeamFilter] = useState('');
   const [qTeamFilter, setQTeamFilter] = useState('');
   const [toast, setToast] = useState('');
   const [liveStatus, setLiveStatus] = useState('offline'); // 'live' | 'slow' | 'offline'
@@ -353,6 +405,7 @@ function App() {
       const filtered = guestData.filter(r => {
         if (r.category !== activeTab) return false;
         if (resultFilter && r.result !== resultFilter) return false;
+        if (activeTab === 'core' && teamFilter && !parseTeams(r.role_applied).includes(teamFilter)) return false;
         if (q && ![r.name, r.email, r.role_applied, r.remarks].some(s => String(s || '').toLowerCase().includes(q))) return false;
         return true;
       });
@@ -364,8 +417,14 @@ function App() {
     if (resultFilter) params.set('result', resultFilter);
     const res = await fetch(`/api/applicants?${params}`, { headers: authHeaders() });
     if (res.status === 401) { handleLogout(); return; }
-    if (res.ok) setApplicants(await res.json());
-  }, [auth, activeTab, search, resultFilter, authHeaders, guestData, handleLogout]);
+    if (res.ok) {
+      let rows = await res.json();
+      if (activeTab === 'core' && teamFilter) {
+        rows = rows.filter(r => parseTeams(r.role_applied).includes(teamFilter));
+      }
+      setApplicants(rows);
+    }
+  }, [auth, activeTab, search, resultFilter, teamFilter, authHeaders, guestData, handleLogout]);
 
   const fetchQuestions = useCallback(async () => {
     if (!auth) return;
@@ -933,7 +992,13 @@ function App() {
                   <option value="Passed">Passed</option>
                   <option value="Failed">Failed</option>
                 </select>
-                <button className="btn btn-secondary" onClick={() => { setSearch(''); setResultFilter(''); }}>
+                {activeTab === 'core' && (
+                  <select className="select" value={teamFilter} onChange={e => setTeamFilter(e.target.value)}>
+                    <option value="">All Teams</option>
+                    {CORE_TEAM_OPTIONS.map(t => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                )}
+                <button className="btn btn-secondary" onClick={() => { setSearch(''); setResultFilter(''); setTeamFilter(''); }}>
                   Clear Filters
                 </button>
               </div>
@@ -980,13 +1045,22 @@ function App() {
                         onSave={handleInlineSave}
                       />
                       {schema.showRole && (
-                        <TextCell
-                          id={row.id} field="role_applied" value={row.role_applied} placeholder="Role/Team"
-                          peerEditor={cellEditors[`${row.id}:role_applied`]}
-                          onFocusCell={k => { editingCellRef.current = k; }}
-                          onBlurCell={() => { editingCellRef.current = ''; }}
-                          onSave={handleInlineSave}
-                        />
+                        activeTab === 'core' ? (
+                          <TeamCheckboxesCell
+                            id={row.id}
+                            value={row.role_applied}
+                            peerEditor={cellEditors[`${row.id}:role_applied`]}
+                            onSave={handleInlineSave}
+                          />
+                        ) : (
+                          <TextCell
+                            id={row.id} field="role_applied" value={row.role_applied} placeholder="Role/Team"
+                            peerEditor={cellEditors[`${row.id}:role_applied`]}
+                            onFocusCell={k => { editingCellRef.current = k; }}
+                            onBlurCell={() => { editingCellRef.current = ''; }}
+                            onSave={handleInlineSave}
+                          />
+                        )
                       )}
                       {schema.fields.map(f => (
                         <ScoreCell
@@ -1137,7 +1211,31 @@ function App() {
                 {schema.showRole && (
                   <div className="form-group">
                     <label>{schema.roleLabel}</label>
-                    <input className="input" value={formData.role_applied || ''} onChange={e => setFormData({ ...formData, role_applied: e.target.value })} />
+                    {activeTab === 'core' ? (
+                      <div className="team-checks modal-team-checks">
+                        {CORE_TEAM_OPTIONS.map(team => {
+                          const current = parseTeams(formData.role_applied);
+                          const checked = current.includes(team);
+                          return (
+                            <label key={team} className={`team-check-pill ${checked ? 'checked' : ''}`}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => {
+                                  const next = checked
+                                    ? current.filter(t => t !== team)
+                                    : [...current, team];
+                                  setFormData({ ...formData, role_applied: next.join(', ') });
+                                }}
+                              />
+                              <span>{team}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <input className="input" value={formData.role_applied || ''} onChange={e => setFormData({ ...formData, role_applied: e.target.value })} />
+                    )}
                   </div>
                 )}
                 <div className="form-group">
