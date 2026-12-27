@@ -111,6 +111,45 @@ app.get('/api/auth/me', async (req, res) => {
   }
 });
 
+// --- Live Presence & Figma-style Cursors (Postgres-backed for Vercel serverless) ---
+app.post('/api/presence', requireAdmin, async (req, res) => {
+  try {
+    const { client_id, name, color, x, y, active_tab } = req.body || {};
+    if (!client_id) return res.status(400).json({ error: 'client_id required' });
+
+    await pool.query(
+      `INSERT INTO presence (client_id, name, color, x, y, active_tab, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())
+       ON CONFLICT (client_id) DO UPDATE SET
+         name = EXCLUDED.name,
+         color = EXCLUDED.color,
+         x = EXCLUDED.x,
+         y = EXCLUDED.y,
+         active_tab = EXCLUDED.active_tab,
+         updated_at = NOW()`,
+      [
+        String(client_id).slice(0, 64),
+        String(name || 'Interviewer').slice(0, 40),
+        String(color || '#8b5cf6').slice(0, 20),
+        Number.isFinite(Number(x)) ? Number(x) : 0,
+        Number.isFinite(Number(y)) ? Number(y) : 0,
+        String(active_tab || 'core').slice(0, 20)
+      ]
+    );
+
+    await pool.query("DELETE FROM presence WHERE updated_at < NOW() - INTERVAL '30 seconds'");
+    const { rows } = await pool.query(
+      `SELECT client_id, name, color, x, y, active_tab
+       FROM presence
+       WHERE updated_at >= NOW() - INTERVAL '12 seconds'
+       ORDER BY updated_at DESC`
+    );
+    res.json({ peers: rows });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // --- Realtime SSE Stream ---
 app.get('/api/events', requireAdmin, (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');

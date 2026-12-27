@@ -212,6 +212,30 @@ function App() {
   const [qTeamFilter, setQTeamFilter] = useState('');
   const [toast, setToast] = useState('');
   const [liveStatus, setLiveStatus] = useState('offline');
+  const [peers, setPeers] = useState([]);
+
+  // Unique client identity for Figma-style cursors
+  const clientIdRef = useRef(
+    localStorage.getItem('pd_client_id') ||
+    (() => {
+      const id = 'c_' + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem('pd_client_id', id);
+      return id;
+    })()
+  );
+  const myColorRef = useRef(
+    localStorage.getItem('pd_color') ||
+    (() => {
+      const palette = ['#22c55e', '#8b5cf6', '#ec4899', '#0ea5e9', '#f59e0b', '#14b8a6', '#a855f7'];
+      const c = palette[Math.floor(Math.random() * palette.length)];
+      localStorage.setItem('pd_color', c);
+      return c;
+    })()
+  );
+  const [myName, setMyName] = useState(
+    () => localStorage.getItem('pd_display_name') || `Interviewer ${clientIdRef.current.slice(2, 5).toUpperCase()}`
+  );
+  const cursorPosRef = useRef({ x: 0.5, y: 0.5 });
 
   // Guest-only isolated state (never touches server DB)
   const [guestData, setGuestData] = useState([]);
@@ -304,22 +328,68 @@ function App() {
     if (activeTab === 'questions') fetchQuestions();
   }, [activeTab, fetchApplicants, fetchQuestions]);
 
-  // Realtime SSE for Admin
+  // Track local mouse position (normalized 0..1)
+  useEffect(() => {
+    const onMove = e => {
+      cursorPosRef.current = {
+        x: Math.max(0, Math.min(1, e.clientX / (window.innerWidth || 1))),
+        y: Math.max(0, Math.min(1, e.clientY / (window.innerHeight || 1)))
+      };
+    };
+    window.addEventListener('pointermove', onMove, { passive: true });
+    return () => window.removeEventListener('pointermove', onMove);
+  }, []);
+
+  // Realtime polling (works reliably on Vercel serverless) + Figma-style presence cursors
   useEffect(() => {
     if (auth?.mode !== 'admin' || !auth.token) {
       setLiveStatus('offline');
+      setPeers([]);
       return;
     }
-    const es = new EventSource(`/api/events?token=${encodeURIComponent(auth.token)}`);
-    es.addEventListener('connected', () => setLiveStatus('live'));
-    es.addEventListener('update', () => {
+    setLiveStatus('live');
+
+    const syncPresence = async () => {
+      try {
+        const res = await fetch('/api/presence', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            client_id: clientIdRef.current,
+            name: myName,
+            color: myColorRef.current,
+            x: cursorPosRef.current.x,
+            y: cursorPosRef.current.y,
+            active_tab: activeTab
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setPeers((data.peers || []).filter(p => p.client_id !== clientIdRef.current));
+          setLiveStatus('live');
+        }
+      } catch {
+        setLiveStatus('reconnecting');
+      }
+    };
+
+    syncPresence();
+    const presenceTimer = setInterval(syncPresence, 800);
+
+    const dataTimer = setInterval(() => {
+      // Skip polling while user is actively typing inside an input
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       fetchStats();
       if (SCHEMAS[activeTab]) fetchApplicants();
       if (activeTab === 'questions') fetchQuestions();
-    });
-    es.onerror = () => setLiveStatus('reconnecting');
-    return () => es.close();
-  }, [auth, activeTab, fetchStats, fetchApplicants, fetchQuestions]);
+    }, 3000);
+
+    return () => {
+      clearInterval(presenceTimer);
+      clearInterval(dataTimer);
+    };
+  }, [auth, activeTab, myName, authHeaders, fetchStats, fetchApplicants, fetchQuestions]);
 
   const handleThresholdEdit = async () => {
     const input = prompt('Enter new pass threshold (0–120):', stats.threshold);
@@ -606,13 +676,27 @@ function App() {
         </div>
         <div className="topbar-right">
           {auth.mode === 'admin' ? (
-            <span className={`live-pill ${liveStatus}`}>
-              ● {liveStatus === 'live' ? 'Realtime' : 'Syncing...'}
-            </span>
+            <>
+              <span className={`live-pill ${liveStatus}`}>
+                ● {liveStatus === 'live' ? `Live · ${peers.length + 1} online` : 'Syncing...'}
+              </span>
+              <button
+                className="user-pill clickable-pill"
+                title="Click to change your cursor name"
+                onClick={() => {
+                  const next = prompt('Your interviewer display name (shown on cursor):', myName);
+                  if (next && next.trim()) {
+                    setMyName(next.trim());
+                    localStorage.setItem('pd_display_name', next.trim());
+                  }
+                }}
+              >
+                {myName}
+              </button>
+            </>
           ) : (
             <span className="guest-pill">Guest Trial (Hidden DB)</span>
           )}
-          <span className="user-pill">{auth.email}</span>
           <button className="btn btn-secondary btn-sm" onClick={handleLogout}>Sign Out</button>
         </div>
       </header>
@@ -934,6 +1018,30 @@ function App() {
       )}
 
       {toast && <div className="toast glass">{toast}</div>}
+
+      {/* Figma-style Live Cursors */}
+      {auth.mode === 'admin' && peers.length > 0 && (
+        <div className="cursors-layer" aria-hidden="true">
+          {peers
+            .filter(p => p.active_tab === activeTab)
+            .map(p => (
+              <div
+                key={p.client_id}
+                className="remote-cursor"
+                style={{
+                  transform: `translate3d(${(p.x || 0) * 100}vw, ${(p.y || 0) * 100}vh, 0)`
+                }}
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill={p.color || '#8b5cf6'}>
+                  <path d="M4 2l16 9-7 2-3 8L4 2z" stroke="#ffffff" strokeWidth="1.8" strokeLinejoin="round" />
+                </svg>
+                <span className="cursor-label" style={{ background: p.color || '#8b5cf6' }}>
+                  {p.name}
+                </span>
+              </div>
+            ))}
+        </div>
+      )}
     </div>
   );
 }

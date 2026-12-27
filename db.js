@@ -134,6 +134,16 @@ async function initDb() {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS presence (
+        client_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        color TEXT NOT NULL,
+        x DOUBLE PRECISION DEFAULT 0,
+        y DOUBLE PRECISION DEFAULT 0,
+        active_tab TEXT DEFAULT 'core',
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
     `);
 
     // Seed admin user
