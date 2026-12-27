@@ -151,8 +151,11 @@ function LoginScreen({ onAdminLogin, onGuestTrial }) {
   return (
     <div className="login-page">
       <div className="login-card glass">
-        <h1>Programmers' Den Recruitment</h1>
-        <p className="login-sub">Sign in to manage the live database, or try the app as a guest.</p>
+        <div className="login-brand">
+          <img src="assets/pd-logo.jpg" alt="PD Logo" className="login-logo" />
+          <img src="assets/pd-wordmark.png" alt="Programmers' Den" className="login-wordmark" />
+        </div>
+        <p className="login-sub">Recruitment Portal · Sign in to manage the live database, or try the app as a guest.</p>
 
         <form onSubmit={handleSubmit} className="login-form">
           <div className="form-group">
@@ -596,7 +599,11 @@ function App() {
   return (
     <div className="app-shell">
       <header className="topbar glass">
-        <h1>Programmers' Den Recruitment</h1>
+        <div className="topbar-brand">
+          <img src="assets/pd-logo.jpg" alt="PD Logo" className="topbar-logo" />
+          <img src="assets/pd-wordmark.png" alt="Programmers' Den" className="topbar-wordmark" />
+          <span className="topbar-tag">Recruitment</span>
+        </div>
         <div className="topbar-right">
           {auth.mode === 'admin' ? (
             <span className={`live-pill ${liveStatus}`}>
