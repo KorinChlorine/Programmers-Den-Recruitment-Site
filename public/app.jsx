@@ -1246,8 +1246,8 @@ function App() {
                   transform: `translate3d(${(p.x || 0) * 100}vw, ${(p.y || 0) * 100}vh, 0)`
                 }}
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill={p.color || '#8b5cf6'}>
-                  <path d="M4 2l16 9-7 2-3 8L4 2z" stroke="#ffffff" strokeWidth="1.8" strokeLinejoin="round" />
+                <svg width="15" height="15" viewBox="0 0 24 24" fill={p.color || '#8b5cf6'}>
+                  <path d="M4 2l16 9-7 2-3 8L4 2z" stroke="#ffffff" strokeWidth="2" strokeLinejoin="round" />
                 </svg>
                 <span className="cursor-label" style={{ background: p.color || '#8b5cf6' }}>
                   {p.name}
