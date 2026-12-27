@@ -24,9 +24,9 @@
 body {
   margin: 0;
   min-height: 100vh;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'League Spartan', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: 14.5px;
   line-height: 1.45;
   background:
     radial-gradient(circle at 12% 16%, rgba(216, 180, 254, 0.92), transparent 46%),
@@ -38,15 +38,16 @@ body {
   position: relative;
 }
 
-/* Visible modern grain noise overlay */
+/* Ultra-fine micro noise overlay */
 body::before {
   content: '';
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 0;
-  opacity: 0.36;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.92' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  opacity: 0.22;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='2.8' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-size: 120px 120px;
   mix-blend-mode: multiply;
 }
 
@@ -354,44 +355,57 @@ textarea.input { border-radius: var(--r-md); }
 
 .table-wrapper {
   overflow-x: auto;
-  border: 1px solid rgba(255, 255, 255, 0.85);
-  border-radius: var(--r-md);
-  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: var(--r-lg);
+  background: rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow: 0 10px 30px rgba(109, 64, 201, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 .scoring-table {
   width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13.5px;
   white-space: nowrap;
 }
 
 .scoring-table th, .scoring-table td {
-  border-bottom: 1px solid rgba(109, 64, 201, 0.09);
-  padding: 7px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.65);
+  border-right: 1px solid rgba(255, 255, 255, 0.45);
+  padding: 9px 10px;
   text-align: left;
   color: var(--text);
 }
 
+.scoring-table th:last-child, .scoring-table td:last-child { border-right: none; }
 .scoring-table tbody tr:last-child td { border-bottom: none; }
 
 .scoring-table th {
   color: #fff;
-  font-weight: 600;
-  font-size: 11.5px;
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  backdrop-filter: blur(14px);
 }
 
-.scoring-table.theme-core thead th { background: rgba(34, 197, 94, 0.82); }
-.scoring-table.theme-officer thead th { background: rgba(155, 114, 242, 0.88); }
-.scoring-table.theme-pulse thead th { background: rgba(139, 92, 246, 0.85); }
+.scoring-table.theme-core thead th { background: linear-gradient(180deg, rgba(74, 222, 128, 0.85), rgba(34, 197, 94, 0.78)); }
+.scoring-table.theme-officer thead th { background: linear-gradient(180deg, rgba(196, 181, 253, 0.9), rgba(139, 92, 246, 0.82)); }
+.scoring-table.theme-pulse thead th { background: linear-gradient(180deg, rgba(167, 139, 250, 0.9), rgba(124, 58, 237, 0.82)); }
 
-.scoring-table tbody tr:hover { background: rgba(255, 255, 255, 0.68); }
+.scoring-table tbody tr {
+  background: rgba(255, 255, 255, 0.22);
+  transition: background 0.15s ease;
+}
+.scoring-table tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.34); }
+.scoring-table tbody tr:hover { background: rgba(255, 255, 255, 0.62); }
 
 .scoring-table td.num { text-align: center; }
-.scoring-table td.i1-cell { background: rgba(187, 247, 208, 0.28); }
-.scoring-table td.i2-cell { background: rgba(221, 214, 254, 0.34); }
-.scoring-table td.total-cell { font-weight: 700; text-align: center; }
-.scoring-table td.final-cell { font-weight: 800; text-align: center; color: var(--purple-dark); }
+.scoring-table td.i1-cell { background: rgba(187, 247, 208, 0.26); }
+.scoring-table td.i2-cell { background: rgba(221, 214, 254, 0.32); }
+.scoring-table td.total-cell { font-weight: 700; text-align: center; background: rgba(255, 255, 255, 0.42); }
+.scoring-table td.final-cell { font-weight: 800; text-align: center; color: var(--purple-dark); background: rgba(233, 213, 255, 0.48); }
 
 .text-input {
   border: 1px solid transparent;
