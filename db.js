@@ -1,10 +1,18 @@
 const crypto = require('crypto');
 const { Pool } = require('pg');
 
-const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+const connectionString =
+  process.env.DATABASE_URL ||
+  process.env.POSTGRES_URL ||
+  process.env.POSTGRES_PRISMA_URL ||
+  process.env.DATABASE_URL_UNPOOLED ||
+  process.env.POSTGRES_URL_NON_POOLING;
 
 const pool = new Pool({
   connectionString,
+  max: 5,
+  idleTimeoutMillis: 10000,
+  connectionTimeoutMillis: 10000,
   ssl: connectionString && !connectionString.includes('localhost') && !connectionString.includes('127.0.0.1')
     ? { rejectUnauthorized: false }
     : false
@@ -142,15 +150,32 @@ async function initDb() {
         x DOUBLE PRECISION DEFAULT 0,
         y DOUBLE PRECISION DEFAULT 0,
         active_tab TEXT DEFAULT 'core',
+        editing_cell TEXT DEFAULT '',
         updated_at TIMESTAMPTZ DEFAULT NOW()
       );
     `);
 
-    // Seed admin user
-    await pool.query(
-      `INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'admin') ON CONFLICT (email) DO NOTHING`,
-      ['pdadmin@gmail.com', hashPassword('Pr0gD3nP4ssw0rd')]
-    );
+    // Safe schema migrations for existing Neon DBs
+    await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT DEFAULT ''`);
+    await pool.query(`ALTER TABLE presence ADD COLUMN IF NOT EXISTS editing_cell TEXT DEFAULT ''`);
+
+    // Seed all org accounts
+    const accounts = [
+      { email: 'pdadmin@gmail.com', display_name: 'PD Admin' },
+      { email: 'pdmultimedia@pdmail.com', display_name: 'PD Multimedia' },
+      { email: 'pdcompeprog@pdmail.com', display_name: 'PD Compe Prog' },
+      { email: 'pdgamedev@pdmail.com', display_name: 'PD Game Dev' },
+      { email: 'pdwebdev@pdmail.com', display_name: 'PD Web Dev' }
+    ];
+    const defaultHash = hashPassword('Pr0gD3nP4ssw0rd');
+    for (const acc of accounts) {
+      await pool.query(
+        `INSERT INTO users (email, password_hash, role, display_name)
+         VALUES ($1, $2, 'admin', $3)
+         ON CONFLICT (email) DO UPDATE SET display_name = COALESCE(NULLIF(users.display_name, ''), EXCLUDED.display_name)`,
+        [acc.email, defaultHash, acc.display_name]
+      );
+    }
 
     // Seed pass threshold
     await pool.query(

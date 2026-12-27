@@ -53,56 +53,89 @@ function computeLocalScores(row, threshold = 75) {
   return { ...row, total_i1, total_i2, final_score, result: final_score >= threshold ? 'Passed' : 'Failed' };
 }
 
-function TextCell({ id, field, value, placeholder, bold, onSave }) {
+function TextCell({ id, field, value, placeholder, bold, peerEditor, onFocusCell, onBlurCell, onSave }) {
   const [local, setLocal] = useState(value || '');
-  useEffect(() => { setLocal(value || ''); }, [value]);
+  const focusedRef = useRef(false);
+  const timerRef = useRef(null);
 
-  const commit = () => {
-    if (local === (value || '')) return;
-    if (field === 'name' && !local.trim()) {
-      setLocal(value || '');
-      return;
-    }
-    onSave(id, field, local.trim());
+  useEffect(() => {
+    if (!focusedRef.current) setLocal(value || '');
+  }, [value]);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  const scheduleSave = nextVal => {
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      if (field === 'name' && !nextVal.trim()) return;
+      onSave(id, field, nextVal.trim(), null, true);
+    }, 300);
   };
 
   return (
-    <td>
+    <td
+      className={peerEditor ? 'peer-editing-cell' : ''}
+      style={peerEditor ? { '--peer-color': peerEditor.color } : undefined}
+    >
+      {peerEditor && <span className="cell-peer-tag" style={{ background: peerEditor.color }}>{peerEditor.name}</span>}
       <input
         className={`text-input ${bold ? 'bold-input' : ''}`}
         type="text"
         value={local}
         placeholder={placeholder}
-        onChange={e => setLocal(e.target.value)}
-        onBlur={commit}
-        onKeyDown={e => e.key === 'Enter' && e.target.blur()}
+        onFocus={() => { focusedRef.current = true; onFocusCell(`${id}:${field}`); }}
+        onChange={e => {
+          const v = e.target.value;
+          setLocal(v);
+          scheduleSave(v);
+        }}
+        onBlur={() => {
+          focusedRef.current = false;
+          onBlurCell();
+          clearTimeout(timerRef.current);
+          if (field === 'name' && !local.trim()) {
+            setLocal(value || '');
+            return;
+          }
+          if (local.trim() !== (value || '')) {
+            onSave(id, field, local.trim(), null, true);
+          }
+        }}
       />
     </td>
   );
 }
 
-function ScoreCell({ id, field, value, className, onSave }) {
+function ScoreCell({ id, field, value, className, peerEditor, onFocusCell, onBlurCell, onSave }) {
   const [local, setLocal] = useState(value ?? '');
-  useEffect(() => { setLocal(value ?? ''); }, [value]);
+  const focusedRef = useRef(false);
+  const timerRef = useRef(null);
 
-  const commit = () => {
-    const prev = value ?? '';
-    if (String(local) === String(prev)) return;
-    if (local === '') {
-      onSave(id, field, null);
+  useEffect(() => {
+    if (!focusedRef.current) setLocal(value ?? '');
+  }, [value]);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
+
+  const saveValue = raw => {
+    if (raw === '' || raw === null || raw === undefined) {
+      onSave(id, field, null, null, true);
       return;
     }
-    const n = Number(local);
+    const n = Number(raw);
     if (Number.isNaN(n) || n < 0 || n > 100) {
-      setLocal(prev);
-      onSave(id, field, undefined, 'Score must be 0–100');
+      onSave(id, field, undefined, 'Score must be 0–100', true);
       return;
     }
-    onSave(id, field, n);
+    onSave(id, field, n, null, true);
   };
 
   return (
-    <td className={`num ${className}`}>
+    <td
+      className={`num ${className} ${peerEditor ? 'peer-editing-cell' : ''}`}
+      style={peerEditor ? { '--peer-color': peerEditor.color } : undefined}
+    >
+      {peerEditor && <span className="cell-peer-tag" style={{ background: peerEditor.color }}>{peerEditor.name}</span>}
       <input
         className="score-input"
         type="number"
@@ -111,9 +144,20 @@ function ScoreCell({ id, field, value, className, onSave }) {
         step="0.5"
         value={local}
         placeholder="-"
-        onChange={e => setLocal(e.target.value)}
-        onBlur={commit}
-        onKeyDown={e => e.key === 'Enter' && e.target.blur()}
+        onFocus={() => { focusedRef.current = true; onFocusCell(`${id}:${field}`); }}
+        onChange={e => {
+          const v = e.target.value;
+          setLocal(v);
+          clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => saveValue(v), 280);
+        }}
+        onBlur={() => {
+          focusedRef.current = false;
+          onBlurCell();
+          clearTimeout(timerRef.current);
+          const prev = value ?? '';
+          if (String(local) !== String(prev)) saveValue(local);
+        }}
       />
     </td>
   );
@@ -155,7 +199,7 @@ function LoginScreen({ onAdminLogin, onGuestTrial }) {
           <img src="assets/pd-logo.jpg" alt="PD Logo" className="login-logo" />
           <img src="assets/pd-wordmark.png" alt="Programmers' Den" className="login-wordmark" />
         </div>
-        <p className="login-sub">Recruitment Portal · Sign in to manage the live database, or try the app as a guest.</p>
+        <p className="login-sub">Recruitment Portal · Sign in with your PD account, or try as a guest.</p>
 
         <form onSubmit={handleSubmit} className="login-form">
           <div className="form-group">
@@ -182,7 +226,7 @@ function LoginScreen({ onAdminLogin, onGuestTrial }) {
           </div>
           {error && <div className="login-error">{error}</div>}
           <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
-            {loading ? 'Signing in...' : 'Sign In as Admin'}
+            {loading ? 'Signing in...' : 'Sign In'}
           </button>
         </form>
 
@@ -200,7 +244,14 @@ function LoginScreen({ onAdminLogin, onGuestTrial }) {
 function App() {
   const [auth, setAuth] = useState(() => {
     const saved = localStorage.getItem('pd_token');
-    return saved ? { mode: 'admin', token: saved, email: localStorage.getItem('pd_email') || 'pdadmin@gmail.com' } : null;
+    return saved
+      ? {
+          mode: 'admin',
+          token: saved,
+          email: localStorage.getItem('pd_email') || 'pdadmin@gmail.com',
+          display_name: localStorage.getItem('pd_display_name') || 'PD Admin'
+        }
+      : null;
   });
 
   const [activeTab, setActiveTab] = useState('core');
@@ -214,28 +265,29 @@ function App() {
   const [liveStatus, setLiveStatus] = useState('offline');
   const [peers, setPeers] = useState([]);
 
-  // Unique client identity for Figma-style cursors
+  // Per-TAB unique identity using sessionStorage so 2 tabs in the same browser see each other's cursors!
   const clientIdRef = useRef(
-    localStorage.getItem('pd_client_id') ||
+    sessionStorage.getItem('pd_tab_client_id') ||
     (() => {
-      const id = 'c_' + Math.random().toString(36).slice(2, 10);
-      localStorage.setItem('pd_client_id', id);
+      const id = 'tab_' + Math.random().toString(36).slice(2, 10);
+      sessionStorage.setItem('pd_tab_client_id', id);
       return id;
     })()
   );
   const myColorRef = useRef(
-    localStorage.getItem('pd_color') ||
+    sessionStorage.getItem('pd_tab_color') ||
     (() => {
       const palette = ['#22c55e', '#8b5cf6', '#ec4899', '#0ea5e9', '#f59e0b', '#14b8a6', '#a855f7'];
       const c = palette[Math.floor(Math.random() * palette.length)];
-      localStorage.setItem('pd_color', c);
+      sessionStorage.setItem('pd_tab_color', c);
       return c;
     })()
   );
   const [myName, setMyName] = useState(
-    () => localStorage.getItem('pd_display_name') || `Interviewer ${clientIdRef.current.slice(2, 5).toUpperCase()}`
+    () => localStorage.getItem('pd_display_name') || 'PD Interviewer'
   );
   const cursorPosRef = useRef({ x: 0.5, y: 0.5 });
+  const editingCellRef = useRef('');
 
   // Guest-only isolated state (never touches server DB)
   const [guestData, setGuestData] = useState([]);
@@ -254,7 +306,7 @@ function App() {
 
   const showToast = useCallback(msg => {
     setToast(msg);
-    setTimeout(() => setToast(prev => (prev === msg ? '' : prev)), 2500);
+    setTimeout(() => setToast(prev => (prev === msg ? '' : prev)), 2200);
   }, []);
 
   const authHeaders = useCallback(() => ({
@@ -268,9 +320,11 @@ function App() {
     }
     localStorage.removeItem('pd_token');
     localStorage.removeItem('pd_email');
+    localStorage.removeItem('pd_display_name');
     setAuth(null);
     setApplicants([]);
     setQuestions([]);
+    setPeers([]);
     setLiveStatus('offline');
   }, [auth, authHeaders]);
 
@@ -340,7 +394,7 @@ function App() {
     return () => window.removeEventListener('pointermove', onMove);
   }, []);
 
-  // Realtime polling (works reliably on Vercel serverless) + Figma-style presence cursors
+  // Fast realtime presence (500ms) + Google Docs live data sync (1500ms)
   useEffect(() => {
     if (auth?.mode !== 'admin' || !auth.token) {
       setLiveStatus('offline');
@@ -348,6 +402,8 @@ function App() {
       return;
     }
     setLiveStatus('live');
+
+    let cancelled = false;
 
     const syncPresence = async () => {
       try {
@@ -360,32 +416,32 @@ function App() {
             color: myColorRef.current,
             x: cursorPosRef.current.x,
             y: cursorPosRef.current.y,
-            active_tab: activeTab
+            active_tab: activeTab,
+            editing_cell: editingCellRef.current
           })
         });
-        if (res.ok) {
+        if (!cancelled && res.ok) {
           const data = await res.json();
           setPeers((data.peers || []).filter(p => p.client_id !== clientIdRef.current));
           setLiveStatus('live');
         }
       } catch {
-        setLiveStatus('reconnecting');
+        if (!cancelled) setLiveStatus('reconnecting');
       }
     };
 
     syncPresence();
-    const presenceTimer = setInterval(syncPresence, 800);
+    const presenceTimer = setInterval(syncPresence, 500);
 
     const dataTimer = setInterval(() => {
-      // Skip polling while user is actively typing inside an input
-      const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      // Safe live sync: focused inputs protect their own local state via focusedRef!
       fetchStats();
       if (SCHEMAS[activeTab]) fetchApplicants();
       if (activeTab === 'questions') fetchQuestions();
-    }, 3000);
+    }, 1500);
 
     return () => {
+      cancelled = true;
       clearInterval(presenceTimer);
       clearInterval(dataTimer);
     };
@@ -417,11 +473,11 @@ function App() {
     }
   };
 
-  const handleInlineSave = async (id, field, value, err) => {
+  const handleInlineSave = async (id, field, value, err, silent = false) => {
     if (err) { showToast(err); return; }
     if (auth.mode === 'guest') {
       setGuestData(prev => prev.map(r => r.id === id ? computeLocalScores({ ...r, [field]: value }, guestThreshold) : r));
-      showToast('Saved (Guest)');
+      if (!silent) showToast('Saved (Guest)');
       return;
     }
     const res = await fetch(`/api/applicants/${id}`, {
@@ -430,9 +486,11 @@ function App() {
       body: JSON.stringify({ [field]: value })
     });
     if (res.ok) {
-      showToast('Saved to database');
-      fetchApplicants();
+      const updated = await res.json();
+      // Immediately update totals/final/result in UI without waiting for next poll
+      setApplicants(prev => prev.map(r => r.id === id ? updated : r));
       fetchStats();
+      if (!silent) showToast('Saved');
     } else {
       const data = await res.json().catch(() => ({}));
       showToast(data.error || 'Save failed');
@@ -632,7 +690,7 @@ function App() {
 
   const handleExportCsv = () => {
     if (auth.mode === 'guest') {
-      showToast('Export CSV is available for Admin accounts');
+      showToast('Export CSV is available for signed-in accounts');
       return;
     }
     window.location.href = `/api/export/${activeTab}?token=${encodeURIComponent(auth.token)}`;
@@ -642,9 +700,12 @@ function App() {
     return (
       <LoginScreen
         onAdminLogin={(token, user) => {
+          const displayName = user.display_name || user.email.split('@')[0];
           localStorage.setItem('pd_token', token);
           localStorage.setItem('pd_email', user.email);
-          setAuth({ mode: 'admin', token, email: user.email });
+          localStorage.setItem('pd_display_name', displayName);
+          setMyName(displayName);
+          setAuth({ mode: 'admin', token, email: user.email, display_name: displayName });
         }}
         onGuestTrial={() => {
           setAuth({ mode: 'guest', email: 'Guest Trial' });
@@ -665,6 +726,12 @@ function App() {
         return acc;
       }, {})
   );
+
+  // Map cellKey ("id:field") -> peer editing it
+  const cellEditors = {};
+  for (const p of peers) {
+    if (p.editing_cell) cellEditors[p.editing_cell] = p;
+  }
 
   return (
     <div className="app-shell">
@@ -787,17 +854,47 @@ function App() {
                 <tbody>
                   {applicants.map(row => (
                     <tr key={row.id}>
-                      <TextCell id={row.id} field="name" value={row.name} placeholder="Name" bold onSave={handleInlineSave} />
-                      <TextCell id={row.id} field="email" value={row.email} placeholder="email@tsu.edu.ph" onSave={handleInlineSave} />
+                      <TextCell
+                        id={row.id} field="name" value={row.name} placeholder="Name" bold
+                        peerEditor={cellEditors[`${row.id}:name`]}
+                        onFocusCell={k => { editingCellRef.current = k; }}
+                        onBlurCell={() => { editingCellRef.current = ''; }}
+                        onSave={handleInlineSave}
+                      />
+                      <TextCell
+                        id={row.id} field="email" value={row.email} placeholder="email@tsu.edu.ph"
+                        peerEditor={cellEditors[`${row.id}:email`]}
+                        onFocusCell={k => { editingCellRef.current = k; }}
+                        onBlurCell={() => { editingCellRef.current = ''; }}
+                        onSave={handleInlineSave}
+                      />
                       {schema.showRole && (
-                        <TextCell id={row.id} field="role_applied" value={row.role_applied} placeholder="Role/Team" onSave={handleInlineSave} />
+                        <TextCell
+                          id={row.id} field="role_applied" value={row.role_applied} placeholder="Role/Team"
+                          peerEditor={cellEditors[`${row.id}:role_applied`]}
+                          onFocusCell={k => { editingCellRef.current = k; }}
+                          onBlurCell={() => { editingCellRef.current = ''; }}
+                          onSave={handleInlineSave}
+                        />
                       )}
                       {schema.fields.map(f => (
-                        <ScoreCell key={`i1-${f.key}`} id={row.id} field={`${f.key}_i1`} value={row[`${f.key}_i1`]} className="i1-cell" onSave={handleInlineSave} />
+                        <ScoreCell
+                          key={`i1-${f.key}`} id={row.id} field={`${f.key}_i1`} value={row[`${f.key}_i1`]} className="i1-cell"
+                          peerEditor={cellEditors[`${row.id}:${f.key}_i1`]}
+                          onFocusCell={k => { editingCellRef.current = k; }}
+                          onBlurCell={() => { editingCellRef.current = ''; }}
+                          onSave={handleInlineSave}
+                        />
                       ))}
                       <td className="total-cell">{row.total_i1}</td>
                       {schema.fields.map(f => (
-                        <ScoreCell key={`i2-${f.key}`} id={row.id} field={`${f.key}_i2`} value={row[`${f.key}_i2`]} className="i2-cell" onSave={handleInlineSave} />
+                        <ScoreCell
+                          key={`i2-${f.key}`} id={row.id} field={`${f.key}_i2`} value={row[`${f.key}_i2`]} className="i2-cell"
+                          peerEditor={cellEditors[`${row.id}:${f.key}_i2`]}
+                          onFocusCell={k => { editingCellRef.current = k; }}
+                          onBlurCell={() => { editingCellRef.current = ''; }}
+                          onSave={handleInlineSave}
+                        />
                       ))}
                       <td className="total-cell">{row.total_i2}</td>
                       <td className="final-cell">{row.final_score}</td>
@@ -806,7 +903,13 @@ function App() {
                           {row.result}
                         </span>
                       </td>
-                      <TextCell id={row.id} field="remarks" value={row.remarks} placeholder="Add note..." onSave={handleInlineSave} />
+                      <TextCell
+                        id={row.id} field="remarks" value={row.remarks} placeholder="Add note..."
+                        peerEditor={cellEditors[`${row.id}:remarks`]}
+                        onFocusCell={k => { editingCellRef.current = k; }}
+                        onBlurCell={() => { editingCellRef.current = ''; }}
+                        onSave={handleInlineSave}
+                      />
                       <td>
                         <div className="row-actions">
                           <button className="icon-btn" onClick={() => openEdit(row)}>Edit</button>

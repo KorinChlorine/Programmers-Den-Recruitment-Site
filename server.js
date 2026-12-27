@@ -45,7 +45,7 @@ function extractToken(req) {
 async function getSessionUser(token) {
   if (!token) return null;
   const { rows } = await pool.query(
-    `SELECT u.id, u.email, u.role
+    `SELECT u.id, u.email, u.role, u.display_name
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token = $1`,
@@ -68,6 +68,26 @@ async function requireAdmin(req, res, next) {
   }
 }
 
+// --- Health Check ---
+app.get('/api/health', async (req, res) => {
+  try {
+    const [u, a, q] = await Promise.all([
+      pool.query('SELECT COUNT(*)::int AS c FROM users'),
+      pool.query('SELECT COUNT(*)::int AS c FROM applicants'),
+      pool.query('SELECT COUNT(*)::int AS c FROM questions')
+    ]);
+    res.json({
+      ok: true,
+      db: 'connected',
+      users: u.rows[0].c,
+      applicants: a.rows[0].c,
+      questions: q.rows[0].c
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // --- Auth Routes ---
 app.post('/api/auth/login', async (req, res) => {
   try {
@@ -76,7 +96,7 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
     const { rows } = await pool.query(
-      'SELECT id, email, password_hash, role FROM users WHERE LOWER(email) = LOWER($1)',
+      'SELECT id, email, password_hash, role, display_name FROM users WHERE LOWER(email) = LOWER($1)',
       [String(email).trim()]
     );
     const user = rows[0];
@@ -85,7 +105,15 @@ app.post('/api/auth/login', async (req, res) => {
     }
     const token = crypto.randomBytes(24).toString('hex');
     await pool.query('INSERT INTO sessions (token, user_id) VALUES ($1, $2)', [token, user.id]);
-    res.json({ token, user: { id: user.id, email: user.email, role: user.role } });
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        display_name: user.display_name || user.email.split('@')[0]
+      }
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -114,18 +142,19 @@ app.get('/api/auth/me', async (req, res) => {
 // --- Live Presence & Figma-style Cursors (Postgres-backed for Vercel serverless) ---
 app.post('/api/presence', requireAdmin, async (req, res) => {
   try {
-    const { client_id, name, color, x, y, active_tab } = req.body || {};
+    const { client_id, name, color, x, y, active_tab, editing_cell } = req.body || {};
     if (!client_id) return res.status(400).json({ error: 'client_id required' });
 
     await pool.query(
-      `INSERT INTO presence (client_id, name, color, x, y, active_tab, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, NOW())
+      `INSERT INTO presence (client_id, name, color, x, y, active_tab, editing_cell, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
        ON CONFLICT (client_id) DO UPDATE SET
          name = EXCLUDED.name,
          color = EXCLUDED.color,
          x = EXCLUDED.x,
          y = EXCLUDED.y,
          active_tab = EXCLUDED.active_tab,
+         editing_cell = EXCLUDED.editing_cell,
          updated_at = NOW()`,
       [
         String(client_id).slice(0, 64),
@@ -133,13 +162,14 @@ app.post('/api/presence', requireAdmin, async (req, res) => {
         String(color || '#8b5cf6').slice(0, 20),
         Number.isFinite(Number(x)) ? Number(x) : 0,
         Number.isFinite(Number(y)) ? Number(y) : 0,
-        String(active_tab || 'core').slice(0, 20)
+        String(active_tab || 'core').slice(0, 20),
+        String(editing_cell || '').slice(0, 64)
       ]
     );
 
     await pool.query("DELETE FROM presence WHERE updated_at < NOW() - INTERVAL '30 seconds'");
     const { rows } = await pool.query(
-      `SELECT client_id, name, color, x, y, active_tab
+      `SELECT client_id, name, color, x, y, active_tab, editing_cell
        FROM presence
        WHERE updated_at >= NOW() - INTERVAL '12 seconds'
        ORDER BY updated_at DESC`
